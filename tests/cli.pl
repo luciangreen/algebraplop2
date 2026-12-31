@@ -129,6 +129,9 @@ run_kind(mnns, mnns, F0, F) :-
 run_kind(write_file, write_file(Path, Text), F, F) :-
     run_kind_write(Path, Text).
 
+run_kind_write(Path, Text) :-
+    setup_call_cleanup(open(Path, write, W, [encoding(utf8)]), write(W, Text), close(W)).
+
 neg_bool(true, false).
 neg_bool(false, true).
 
@@ -191,6 +194,40 @@ actions([
   expect_d2('detlog2 runs the inverse', "N = 4.", [run, 'build/odd.pl', 'odd__inverse(9, N)']),
   expect_d2('inverse fails off the image', "false.", [run, 'build/odd.pl', 'odd__inverse(8, N)']),
   expect('proof-check: odd', "proof accepted", ['proof-check', 'examples/sequences.pl', 'build/odd.pl', 'build/odd.pl.proof']),
+
+  % intervals: different formulas on different ranges of positions
+  expect('intervals: fee has a breakpoint at 10', "piece 0..10: fee__piece_0_10, fee at position i = 2 * i",
+         [intervals, 'examples/pieces.pl', 'fee/2', '--domain', '0..30', '-o', 'build/fee_iv.pl']),
+  expect('intervals: fee after the breakpoint', "piece 11..30: fee__piece_11_30, fee at position i = (-30) + 5 * i",
+         [intervals, 'examples/pieces.pl', 'fee/2', '--domain', '0..30']),
+  expect('intervals: cap doubles, then stays', "piece 11..30: cap__piece_11_30, cap at position i = 1024",
+         [intervals, 'examples/pieces.pl', 'cap/2', '--domain', '0..30']),
+  expect('intervals: tax brackets', "in 3 piece(s)", [intervals, 'examples/pieces.pl', 'tax/2', '--domain', '0..60']),
+  expect('intervals: the loop is replaced', "1 findall/between loop(s) replaced by fee__range/3",
+         [intervals, 'examples/pieces.pl', 'fee/2', '--domain', '0..30']),
+  expect('proof-check: fee intervals', "proof accepted",
+         ['proof-check', 'examples/pieces.pl', 'build/fee_iv.pl', 'build/fee_iv.pl.proof']),
+  expect_d2('intervals: detlog2 runs the range loop', "Vs = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 25, 30].",
+            [run, 'build/fee_iv.pl', 'fees(12, Vs)']),
+  expect_d2('intervals: detlog2 runs one position', "V = 70.", [run, 'build/fee_iv.pl', 'fee__intervals(20, V)']),
+  expect_d2('intervals: outside the range the source runs', "Vs = [", [run, 'build/fee_iv.pl', 'fees(40, Vs)']),
+  replace('build/fee_iv.pl', 'build/fee_iv_bad1.pl', "V is (-30) + 5 * N.", "V is (-31) + 5 * N."),
+  expect('intervals: a wrong piece formula is rejected', "proof rejected",
+         ['proof-check', 'examples/pieces.pl', 'build/fee_iv_bad1.pl', 'build/fee_iv.pl.proof']),
+  replace('build/fee_iv.pl.proof', 'build/fee_iv_bad2.proof', "piece(fee / 2, 11, 30, poly([m([0], (-30) / 1)", "piece(fee / 2, 11, 30, poly([m([0], (-31) / 1)"),
+  replace('build/fee_iv.pl', 'build/fee_iv_bad2.pl', "V is (-30) + 5 * N.", "V is (-31) + 5 * N."),
+  expect('intervals: a wrong formula in the proof is rejected', "proof rejected",
+         ['proof-check', 'examples/pieces.pl', 'build/fee_iv_bad2.pl', 'build/fee_iv_bad2.proof']),
+  replace('build/fee_iv.pl', 'build/fee_iv_bad3.pl', "H =< 30", "H =< 31"),
+  expect('intervals: a loop range beyond the pieces is rejected', "proof rejected",
+         ['proof-check', 'examples/pieces.pl', 'build/fee_iv_bad3.pl', 'build/fee_iv.pl.proof']),
+  write_file('build/odd3.pl', "odd3(N, V) :- ( N =:= 3 -> V = 99 ; V is N * N ).\n"),
+  expect('intervals: where no formula fits, a table', "piece 0..3: odd3__piece_0_3, a table of 4 value(s)",
+         [intervals, 'build/odd3.pl', 'odd3/2', '--domain', '0..20', '-o', 'build/odd3_iv.pl']),
+  expect('proof-check: odd3 intervals', "proof accepted", ['proof-check', 'build/odd3.pl', 'build/odd3_iv.pl', 'build/odd3_iv.pl.proof']),
+  replace('build/odd3_iv.pl', 'build/odd3_bad.pl', "[0, 1, 4, 99]", "[0, 1, 4, 9]"),
+  expect('intervals: a wrong table value is rejected', "proof rejected",
+         ['proof-check', 'build/odd3.pl', 'build/odd3_bad.pl', 'build/odd3_iv.pl.proof']),
 
   mnns
 ]).

@@ -76,6 +76,34 @@ a splice-index loop over `p__formula`. The loop has no choicepoint: it counts
 `P`'s formula must be proved (`induction`) or verified on a domain covering
 the loop.
 
+### `piece(P/2, Lo, Hi, F, Clause)`
+
+The step is **verified_on(Lo..Hi)**, as for `exhaustive`, for the piece clause
+`P__piece_Lo_Hi(N, V) :- integer(N), N >= Lo, N =< Hi, V is E`. The source
+is run at every position in `Lo..Hi`, and the emitted clause is run there too.
+
+### `table(P/2, Lo, Hi, Values, Clause)`
+
+There is one value per position of `Lo..Hi`, each equal to the source's
+value. The clause is
+`P__piece_Lo_Hi(N, V) :- integer(N), N >= Lo, N =< Hi, I is N - Lo + 1, nth1(I, Values, V)`.
+
+### `intervals(P/2, Lo, Hi, Clauses)`
+
+The `piece` and `table` steps of `P` must cover `Lo..Hi` in order, with no
+gap or overlap. The checker regenerates one `P__intervals(N, V) :-
+P__piece_L_H(N, V)` clause per piece. Their guards are disjoint, so at most
+one answers. It also regenerates the loop `P__range(I, H, Vs)`, which counts
+`I` up to `H` and takes `once(P__intervals(I, V))` at each position.
+
+### `range_loop(P/2, ClauseIndex, NewClause)`
+
+This is like `loop`, for intervals. Source clause `ClauseIndex`'s
+`findall(V, (between(L, H, I), p(I, V)), Vs)` goals become
+`( integer(L), integer(H), L >= Lo, H =< Hi -> P__range(L, H, Vs) ; the findall )`,
+where `Lo..Hi` is the `intervals` step's range. Every position of the loop
+is then inside a verified piece, and anything else runs the source.
+
 ### `r_spec(...)`
 
 These are provenance facts. They are copied into the output and checked for
@@ -85,7 +113,7 @@ coverage.
 
 The output must be exactly the following, matched up to variable renaming:
 
-- the source clauses, except clauses replaced by `loop`;
+- the source clauses, except clauses replaced by `loop` or `range_loop`;
 - one justified clause per step;
 - the `r_spec` facts.
 

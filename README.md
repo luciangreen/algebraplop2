@@ -62,9 +62,66 @@ algebraplop2 proof-check examples/sequences.pl out.pl out.pl.proof
 With `--mnns DIR`, it also reports what mnns's own AlgebraPLOp finds for the
 same samples, for comparison.
 
+## Formulas over intervals of positions
+
+`program` finds one formula for every position, or reports `no_formula`.
+Many programs follow different formulas on different ranges, for example a
+fee that changes rate at a threshold, or doubling up to a cap.
+`intervals` splits the positions of a domain into maximal pieces, each with
+its own formula. Where no formula fits, a piece is a table of values:
+
+```sh
+algebraplop2 intervals examples/pieces.pl fee/2 --domain 0..200 -o fee_iv.pl
+#   intervals: fee/2 on 0..200 in 2 piece(s)
+#   piece 0..10: fee__piece_0_10, fee at position i = 2 * i   verified_on(0..10)
+#   piece 11..200: fee__piece_11_200, fee at position i = (-30) + 5 * i   verified_on(11..200)
+#   splice-index loops: 1 findall/between loop(s) replaced by fee__range/3
+```
+
+```prolog
+fee__piece_0_10(N, V) :- integer(N), N >= 0, N =< 10, V is 2 * N.
+fee__piece_11_200(N, V) :- integer(N), N >= 11, N =< 200, V is (-30) + 5 * N.
+fee__intervals(N, V) :- fee__piece_0_10(N, V).
+fee__intervals(N, V) :- fee__piece_11_200(N, V).
+fee__range(I, H, Vs) :-        % the values at I..H; the position is the loop counter
+    (   I > H -> Vs = []
+    ;   once(fee__intervals(I, V)), Vs = [V|Vs1], I1 is I + 1, fee__range(I1, H, Vs1)
+    ).
+fees(H, Vs) :-
+    (   integer(0), integer(H), 0 >= 0, H =< 200
+    ->  fee__range(0, H, Vs)
+    ;   findall(V, (between(0, H, I), fee(I, V)), Vs)
+    ).
+```
+
+Pieces are found greedily. A formula is fitted to the first 6 samples, with
+held-out samples as for `samples`, and the piece is extended while the next
+sample still fits. If no formula fits, that position joins a table. Every
+piece is **verified_on** its range: the checker runs the source on every
+position of every piece. A loop is replaced only when its range lies inside
+the domain; outside it, the source runs.
+
+`examples/pieces.pl` also has `cap/2` (2^i up to 10, then 1024) and
+`tax/2` (three brackets).
+
+**Measured** (SWI-Prolog 9.0.4, `swipl tests/bench_intervals.pl`, the same
+answers both ways):
+
+| query | source | intervals | speed-up |
+| --- | ---: | ---: | ---: |
+| `fees(50, Vs)` | 0.312 ms | 0.043 ms | 7x |
+| `fees(100, Vs)` | 1.160 ms | 0.094 ms | 12x |
+| `fees(200, Vs)` | 5.974 ms | 0.166 ms | 36x |
+| `fee(200, V)` against `fee__intervals(200, V)` | 0.0465 ms | 0.0010 ms | 47x |
+
+Each value of `fee/2` takes as many steps as its position, so a loop over
+`0..H` takes about H²/2 steps. Each piece's formula takes one step per value.
+The price is paid once, when the pieces are found and checked: the source is
+run at every position, in detlog2's interpreter (about 30 s for `0..200`).
+
 ## Proofs
 
-Every `program` output comes with `OUT.proof`, and nothing is written unless
+Every `program` and `intervals` output comes with `OUT.proof`, and nothing is written unless
 the checker accepts it. Each claim is labelled with what backs it:
 
 - `proved(induction)`: the base case and the step identity, read from the

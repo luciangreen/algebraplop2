@@ -17,6 +17,11 @@ usage_text(T) :-
       "        first-order recurrence, else verified on LO..HI; writes NAME__formula,",
       "        NAME__inverse (affine formulas), NAME__loop for findall/between loops,",
       "        and r_spec facts",
+      "  algebraplop2 intervals FILE NAME/2 [--domain LO..HI] [-o OUT]",
+      "        different formulas on different ranges of positions (default 0..50):",
+      "        NAME__piece_LO_HI per piece, each verified on its range, NAME__range/3",
+      "        with the position as the loop counter, and findall/between loops",
+      "        replaced by it",
       "  algebraplop2 proof-check FILE OUT OUT.proof",
       "",
       "Every output is proof-gated: it is written only if AlgebraPLOp2.Proof accepts its proof.",
@@ -105,6 +110,7 @@ bad_arguments :-
 
 dispatch_known("samples", [_|_]).
 dispatch_known("program", [_, _]).
+dispatch_known("intervals", [_, _]).
 dispatch_known("proof-check", [_, _, _]).
 
 dispatch("samples", Ws, Fl) :-
@@ -131,6 +137,8 @@ dispatch("samples", Ws, Fl) :-
                 mnns_line(Fl, Samples) )).
 dispatch("program", [File, KeyS], Fl) :-
     program_cmd(Fl, File, KeyS).
+dispatch("intervals", [File, KeyS], Fl) :-
+    intervals_cmd(Fl, File, KeyS).
 dispatch("proof-check", [File, Out, ProofFile], _) :-
     load_program(File, Src),
     load_program(Out, Prog),

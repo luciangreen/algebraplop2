@@ -66,7 +66,7 @@ mode(Args) :-
     if_commit(Args = ['check-ios'|_], ios(check),
               true)))).
 
-sources(['algebraplop2.pl', 'build.pl', 'src/algebra.pl', 'src/program.pl', 'src/aproof.pl',
+sources(['algebraplop2.pl', 'build.pl', 'src/algebra.pl', 'src/program.pl', 'src/aproof.pl', 'src/intervals.pl',
          'src/aplop2_cli.pl', 'tests/cli.pl', 'io/ios.pl']).
 
 tests :-
