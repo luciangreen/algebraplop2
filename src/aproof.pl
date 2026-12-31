@@ -102,6 +102,71 @@ replace_loops_t(P, Base, T, T1) :-
                         T1 = T)).
 
 % ---------------------------------------------------------------------------
+% Interval templates (plop2-style runs of positions): a predicate whose
+% values follow different formulas on different ranges of positions gets
+% one clause per piece, P__piece_Lo_Hi, and a loop P__range/3 whose counter
+% runs over the pieces.
+
+piece_name(P, Lo, Hi, Name) :-
+    format(atom(Name), "~w__piece_~d_~d", [P, Lo, Hi]).
+
+%  P__piece_Lo_Hi(N, V) :- integer(N), N >= Lo, N =< Hi, V is E.
+piece_clause(P, F, Lo, Hi, clause(comp(Name, As), B, NV)) :-
+    formula_clause(P, F, Lo, just(Hi), clause(comp(_, As), B, NV)),
+    piece_name(P, Lo, Hi, Name).
+
+%  P__piece_Lo_Hi(N, V) :- integer(N), N >= Lo, N =< Hi, I is N - Lo + 1, nth1(I, [V_Lo, ...], V).
+table_clause(P, Lo, Hi, Vs, clause(comp(Name, [N, V]), Body, 3)) :-
+    piece_name(P, Lo, Hi, Name),
+    N = var(0, 'N'),
+    V = var(1, 'V'),
+    I = var(2, 'I'),
+    findall(int(X), member(X, Vs), Ts),
+    mk_list(Ts, atom('[]'), L),
+    mk_conj([comp(integer, [N]), comp('>=', [N, int(Lo)]), comp('=<', [N, int(Hi)]),
+             comp(is, [I, comp('+', [comp('-', [N, int(Lo)]), int(1)])]),
+             comp(nth1, [I, L, V])], Body).
+
+%  P__intervals(N, V) :- P__piece_Lo_Hi(N, V).   (one clause per piece)
+dispatch_clause(P, Lo-Hi, clause(comp(Name, [N, V]), comp(PN, [N, V]), 2)) :-
+    atom_concat(P, '__intervals', Name),
+    piece_name(P, Lo, Hi, PN),
+    N = var(0, 'N'),
+    V = var(1, 'V').
+
+%  P__range(I, H, Vs): the values at positions I..H, the position being the
+%  loop counter.
+range_clause(P, clause(comp(LN, [I, H, Vs]), Body, 6)) :-
+    atom_concat(P, '__range', LN),
+    atom_concat(P, '__intervals', DN),
+    I = var(0, 'I'),
+    H = var(1, 'H'),
+    Vs = var(2, 'Vs'),
+    V = var(3, 'V'),
+    I1 = var(4, 'I1'),
+    Vs1 = var(5, 'Vs1'),
+    mk_conj([comp(once, [comp(DN, [I, V])]), comp('=', [Vs, comp('.', [V, Vs1])]),
+             comp(is, [I1, comp('+', [I, int(1)])]), comp(LN, [I1, H, Vs1])], Rec),
+    Body = comp(';', [comp('->', [comp('>', [I, H]), comp('=', [Vs, atom('[]')])]), Rec]).
+
+%  Replace findall(V, (between(L, H, I), p(I, V)), Vs) by P__range/3 when
+%  L..H lies inside the pieces' range Lo..Hi.
+replace_range_loops(P, Lo, Hi, clause(H, B, NV), clause(H, B1, NV)) :-
+    replace_range_t(P, Lo, Hi, B, B1).
+
+replace_range_t(P, Lo, Hi, T, T1) :-
+    if_commit(( T = comp(findall, [V, comp(',', [comp(between, [L, HH, I]), comp(Q, [I1, V1])]), Vs]),
+                Q == P, teq(I, I1), teq(V, V1), I = var(_, _), V = var(_, _) ),
+              ( atom_concat(P, '__range', LN),
+                mk_conj([comp(integer, [L]), comp(integer, [HH]), comp('>=', [L, int(Lo)]),
+                         comp('=<', [HH, int(Hi)])], Cond),
+                T1 = comp(';', [comp('->', [Cond, comp(LN, [L, HH, Vs])]), T]) ),
+              if_commit(( T = comp(Op, [X, Y]), memberchk(Op, [',', ';', '->']) ),
+                        ( replace_range_t(P, Lo, Hi, X, X1), replace_range_t(P, Lo, Hi, Y, Y1),
+                          T1 = comp(Op, [X1, Y1]) ),
+                        T1 = T)).
+
+% ---------------------------------------------------------------------------
 % Checking
 
 ap_variant(A, B) :-
@@ -128,7 +193,8 @@ check_algebra_proof_(Src, Steps, Out, [Report]) :-
     concat_lists(ProvedL, Proved),
     maplist(justified_step(Src, Steps, Out, Proved), Steps, JL),
     concat_lists(JL, Justified),
-    findall(CI, member(comp(loop, [_, int(CI), _, _]), Steps), ReplacedIdx),
+    findall(CI, ( member(S, Steps), if_commit(S = comp(loop, [_, int(CI), _, _]), true,
+                                              S = comp(range_loop, [_, int(CI), _])) ), ReplacedIdx),
     all_src_clauses(Src, AllSrc),
     numbered_list(AllSrc, 1, NSrc),
     findall(C, ( member(I-C, NSrc), not_memberchk(I, ReplacedIdx) ), SrcCls),
@@ -188,7 +254,11 @@ step_shape(S, Name) :-
     if_commit(S = comp(inverse, [_, _, int(_), _, _]), Name = inverse,
     if_commit(S = comp(loop, [_, int(_), _, _]), Name = loop,
     if_commit(S = comp(r_spec, _), Name = r_spec,
-              fail)))))).
+    if_commit(S = comp(piece, [_, int(_), int(_), _, _]), Name = piece,
+    if_commit(S = comp(table, [_, int(_), int(_), _, _]), Name = table,
+    if_commit(S = comp(intervals, [_, int(_), int(_), _]), Name = intervals,
+    if_commit(S = comp(range_loop, [_, int(_), _]), Name = range_loop,
+              fail)))))))))).
 
 take_chars(N, S, T) :-
     string_chars(S, Cs),
@@ -251,6 +321,93 @@ step_check(loop, comp(loop, [KT, int(CI), NewT, LoopT]), Src, _, _, Proved, [New
     replace_loops(P, Base, Old, WantNew),
     ap_ensure(ap_variant(NewC, WantNew), "loop: the new clause is not the source clause with its loops replaced").
 step_check(r_spec, _, _, _, _, _, []).
+%  piece(P/2, Lo, Hi, Formula, Clause): verified_on(Lo..Hi), the source run
+%  on every position of the piece.
+step_check(piece, comp(piece, [KT, int(Lo), int(Hi), FT, ClT]), Src, _, _, _, [Cl]) :-
+    key_of(KT, Key),
+    formula_of(FT, F),
+    ap_as_clause(ClT, Cl),
+    Key = P/_,
+    ap_ensure(Lo =< Hi, "piece: empty range"),
+    piece_clause(P, F, Lo, Hi, Want),
+    ap_show_key(Key, KS),
+    string_concat(KS, ": the piece clause is not the template", M),
+    ap_ensure(ap_variant(Cl, Want), M),
+    exhaustive_go(Lo, Hi, Src, Key, KS, F),
+    piece_name(P, Lo, Hi, PN),
+    sample_agree_named(Src, Key, Cl, PN, Lo, Hi).
+%  table(P/2, Lo, Hi, Values, Clause): the values are the source's values.
+step_check(table, comp(table, [KT, int(Lo), int(Hi), VsT, ClT]), Src, _, _, _, [Cl]) :-
+    key_of(KT, Key),
+    ap_as_clause(ClT, Cl),
+    Key = P/_,
+    ap_ensure(Lo =< Hi, "table: empty range"),
+    ap_list_ints(VsT, Vs),
+    Len is Hi - Lo + 1,
+    ap_ensure(length(Vs, Len), "table: one value per position"),
+    table_clause(P, Lo, Hi, Vs, Want),
+    ap_show_key(Key, KS),
+    string_concat(KS, ": the table clause is not the template", M),
+    ap_ensure(ap_variant(Cl, Want), M),
+    table_go(Vs, Lo, Src, Key, KS),
+    piece_name(P, Lo, Hi, PN),
+    sample_agree_named(Src, Key, Cl, PN, Lo, Hi).
+%  intervals(P/2, Lo, Hi, Clauses): the pieces of P cover Lo..Hi in order,
+%  with no gap or overlap; the dispatcher and the range loop are regenerated.
+step_check(intervals, comp(intervals, [KT, int(Lo), int(Hi), _]), _, Steps, _, _, Cls) :-
+    key_of(KT, Key),
+    Key = P/_,
+    findall(L-H, ( member(S, Steps), piece_range(S, K1, L, H), K1 == Key ), LHs0),
+    msort(LHs0, LHs),
+    ap_ensure(pieces_cover(LHs, Lo, Hi), "intervals: the pieces do not cover the range in order"),
+    findall(DC, ( member(LH, LHs), dispatch_clause(P, LH, DC) ), DCs),
+    range_clause(P, RC),
+    conc(DCs, [RC], Cls).
+%  range_loop(P/2, ClauseIndex, NewClause): findall/between loops replaced by P__range/3.
+step_check(range_loop, comp(range_loop, [KT, int(CI), NewT]), Src, Steps, _, _, [NewC]) :-
+    key_of(KT, Key),
+    Key = P/_,
+    ap_ensure(( member(S, Steps), S = comp(intervals, [KT1, int(Lo), int(Hi), _]), key_of(KT1, K1), K1 == Key ),
+              "range_loop: no intervals step"),
+    ap_as_clause(NewT, NewC),
+    all_src_clauses(Src, AllSrc),
+    length(AllSrc, LA),
+    ap_ensure(( CI >= 1, CI =< LA ), "range_loop: no such clause"),
+    nth_det(CI, AllSrc, just(Old)),
+    replace_range_loops(P, Lo, Hi, Old, WantNew),
+    ap_ensure(ap_variant(NewC, WantNew), "range_loop: the new clause is not the source clause with its loops replaced").
+
+piece_range(S, Key, L, H) :-
+    if_commit(S = comp(piece, [KT, int(L), int(H), _, _]), key_of(KT, Key),
+              ( S = comp(table, [KT, int(L), int(H), _, _]), key_of(KT, Key) )).
+
+pieces_cover([], Lo, Hi) :-
+    Lo =:= Hi + 1.
+pieces_cover([L-H|LHs], Lo, Hi) :-
+    L =:= Lo,
+    L =< H,
+    Lo1 is H + 1,
+    pieces_cover(LHs, Lo1, Hi).
+
+ap_list_ints(T, Is) :-
+    if_commit(T == atom('[]'), Is = [],
+              if_commit(T = comp('.', [int(I), Tl]), ( ap_list_ints(Tl, Is0), Is = [I|Is0] ),
+                        ap_fail("table: not a list of integers"))).
+
+table_go([], _, _, _, _).
+table_go([V|Vs], I, Src, Key, KS) :-
+    run_source(Src, Key, I, M),
+    format(string(Msg), "~w: the table differs from the program at ~d", [KS, I]),
+    ap_ensure(( M = just(X), X =:= V ), Msg),
+    I1 is I + 1,
+    table_go(Vs, I1, Src, Key, KS).
+
+sample_agree_named(Src, Key, Cl, FN, Lo, Hi) :-
+    all_src_clauses(Src, AllSrc),
+    program_from_clauses([Cl|AllSrc], P0),
+    with_prelude(P0, Prog),
+    ap_show_key(Key, KS),
+    sample_agree_go(Lo, Hi, Src, Key, KS, FN, Prog).
 
 affine_term(Es-C) :-
     Es = [E],

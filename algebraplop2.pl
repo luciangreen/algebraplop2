@@ -45,6 +45,7 @@ candidate_dir(Here, D) :-
 :- ensure_loaded(src/algebra).
 :- ensure_loaded(src/program).
 :- ensure_loaded(src/aproof).
+:- ensure_loaded(src/intervals).
 :- ensure_loaded(src/aplop2_cli).
 
 :- initialization(main, main).
